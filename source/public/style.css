@@ -1682,7 +1682,8 @@
   cursor: pointer;
 }
 
-.tg-radio input[type="radio"] {
+.tg-radio input[type="radio"],
+.tg-radio input[type="checkbox"] {
   accent-color: var(--accent);
 }
 
@@ -2045,6 +2046,13 @@
   border-color: rgba(59, 130, 246, 0.25);
 }
 
+/* Sits under the chat list: the templates belong to the notifications, not to
+   the modal as a whole. */
+.btn-template {
+  margin-top: 8px;
+  border-style: solid;
+}
+
 .btn-discover:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -2118,11 +2126,36 @@
     font-size: 14px;
   }
 
+  /* Two buttons fit side by side even on a phone; stacking them only eats into
+     the sheet. Footers with more buttons keep the stacked layout. */
+  .modal-footer-pair {
+    flex-direction: row;
+  }
+
+  .modal-footer-pair .modal-btn {
+    flex: 1 1 0;
+    width: auto;
+    margin-right: 0 !important;
+  }
+
   .tg-chat-mode {
     flex-direction: column;
     gap: 6px;
     padding-left: 0;
     margin-top: 10px;
+  }
+
+  /* The two report switches are short enough to share a line: label on its
+     own row, checkboxes side by side underneath, left-aligned like the radios. */
+  .tg-chat-updates {
+    flex-direction: row;
+    align-items: center;
+    column-gap: 16px;
+    row-gap: 6px;
+  }
+
+  .tg-chat-updates-label {
+    flex-basis: 100%;
   }
 
   .tg-chat-row {

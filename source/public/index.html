@@ -139,7 +139,7 @@
         <div class="modal-body" style="padding-bottom:12px;">
           <div id="cnotifyModalContent"></div>
         </div>
-        <div class="modal-footer">
+        <div class="modal-footer modal-footer-pair">
           <button class="modal-btn modal-btn-cancel" id="cnotifyResetBtn" onclick="cnotifyResetToDefault()" style="margin-right:auto;">Set to default</button>
           <button class="modal-btn modal-btn-cancel" onclick="closeCnotifyModal()">Close</button>
         </div>
@@ -167,6 +167,7 @@
             <button class="btn-add-chat btn-discover" id="telegramDiscoverBtn" style="display:none" onclick="discoverTelegramChats()">Discover chats</button>
           </div>
           <div class="tg-discover-flash" id="tgDiscoverFlash"></div>
+          <button type="button" class="btn-add-chat btn-template" onclick="openTemplateEditor()">✉️ Edit default message template</button>
 
           <!-- Hidden entirely when IMAGE_CLEANUP=off -->
           <div class="settings-section" id="cleanupSection" style="display:none;">
@@ -199,8 +200,7 @@
             <div class="cleanup-list" id="cleanupList"></div>
           </div>
         </div>
-        <div class="modal-footer">
-          <button class="modal-btn modal-btn-cancel" onclick="openTemplateEditor()" style="margin-right:auto;">Edit Message Template</button>
+        <div class="modal-footer modal-footer-pair">
           <button class="modal-btn modal-btn-cancel" onclick="closeSettingsModal()">Cancel</button>
           <button class="modal-btn modal-btn-confirm" style="background:var(--accent);border-color:var(--accent);" onclick="saveSettings()">Save</button>
         </div>
@@ -278,7 +278,7 @@
         <div class="modal-body">
           <p id="confirmModalText">Are you sure?</p>
         </div>
-        <div class="modal-footer">
+        <div class="modal-footer modal-footer-pair">
           <button class="modal-btn modal-btn-cancel" onclick="closeConfirmModal(false)">Cancel</button>
           <button class="modal-btn modal-btn-confirm" id="confirmBtn" onclick="closeConfirmModal(true)">Confirm</button>
         </div>
