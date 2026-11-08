@@ -7,6 +7,7 @@ const { dockerApi } = require('./docker');
 const { parseImageReference, pickVersionLabel } = require('./registry');
 const { clearTelegramSentForContainer, sendUpdateNotification } = require('./telegram');
 const { recordUpdate } = require('./metrics');
+const { loadCleanupSettings, runCleanup, repoKey, fmtBytes } = require('./cleanup');
 
 // ---------------------------------------------------------------------------
 // In-memory state for active updates
@@ -489,12 +490,30 @@ async function performUpdate(containerName, image) {
     }
 
     log(`Update successful!`, 'ok');
+    await autoCleanupAfterUpdate(image, log);
     return true;
 
   } catch (err) {
     log(`Error: ${err.message}`, 'error');
     await rollback(err.message);
     return false;
+  }
+}
+
+// Runs only after the swap has fully succeeded and the old container is gone,
+// so the image it ran on is no longer in use. Scoped to this image's repository,
+// and it keeps the newest old version — the one this update just replaced.
+// Whatever happens here, the update itself has already succeeded.
+async function autoCleanupAfterUpdate(image, log) {
+  try {
+    if (!loadCleanupSettings().autoCleanup) return;
+    const repo = repoKey(image);
+    if (!repo) return;   // pinned by digest: there is no tag that moved
+    const result = await runCleanup({ onlyRepos: [repo], trigger: 'auto', log });
+    if (result.removed) log(`Image cleanup: removed ${result.removed} older image(s), up to ${fmtBytes(result.freedBytes)} freed.`, 'ok');
+    else if (!result.skipped) log('Image cleanup: nothing to remove (the previous version is kept).', 'info');
+  } catch (e) {
+    log(`Image cleanup failed: ${e.message}`, 'warn');
   }
 }
 

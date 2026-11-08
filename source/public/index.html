@@ -48,7 +48,7 @@
           <span class="icon-moon">🌙</span>
           <span class="icon-auto"><span class="auto-sun">☀️</span><span class="auto-moon">🌙</span></span>
         </button>
-        <button class="settings-btn" onclick="openSettingsModal()" title="Notification settings">
+        <button class="settings-btn" onclick="openSettingsModal()" title="Settings">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
       </div>
@@ -150,10 +150,11 @@
     <div class="modal-overlay" id="settingsModal">
       <div class="modal-card" style="max-width:520px;">
         <div class="modal-header">
-          <span style="font-size:24px;">🔔</span>
-          <h3>Telegram Notifications</h3>
+          <span style="font-size:24px;">⚙️</span>
+          <h3>Settings</h3>
         </div>
-        <div class="modal-body" style="padding-bottom:12px;">
+        <div class="modal-body settings-body" style="padding-bottom:12px;">
+          <div class="settings-section-title"><span>🔔 Telegram Notifications</span></div>
           <p id="telegramBotHint" class="tg-bot-hint" style="display:none;">Set the <code>TELEGRAM_BOT_TOKEN</code> environment variable to enable notifications. Create a bot via <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a> on Telegram.</p>
           <p id="telegramDesc" style="margin-bottom:14px;font-size:13px;">Get notified on Telegram when outdated containers are found. Add the bot to your group or start a private chat, send it a message, then hit <strong>Discover chats</strong> to find available chat IDs automatically.</p>
           <div class="tg-global-option" id="tgRunningOnlyRow">
@@ -166,11 +167,42 @@
             <button class="btn-add-chat btn-discover" id="telegramDiscoverBtn" style="display:none" onclick="discoverTelegramChats()">Discover chats</button>
           </div>
           <div class="tg-discover-flash" id="tgDiscoverFlash"></div>
+
+          <!-- Hidden entirely when IMAGE_CLEANUP=off -->
+          <div class="settings-section" id="cleanupSection" style="display:none;">
+            <div class="settings-section-title">
+              <span>🧹 Image Cleanup</span>
+              <button type="button" class="info-btn" id="cleanupInfoBtn" onclick="toggleCleanupInfo()" title="What gets removed, and when?" aria-expanded="false" aria-controls="cleanupInfo">i</button>
+            </div>
+            <div class="cleanup-info" id="cleanupInfo" hidden>
+              <p>A Clone &amp; Swap update leaves the previous image behind as a <em>dangling</em> image (no tag left). Cleanup removes these old versions.</p>
+              <ul>
+                <li><b>Removed:</b> dangling images of repositories that your containers use, except the newest one.</li>
+                <li><b>Kept:</b> the newest old version of each repository, so you can roll back without pulling it again.</li>
+                <li><b>Never touched:</b> tagged images, images any container uses (running or stopped), images of repositories none of your containers uses, and other dangling images such as build leftovers.</li>
+                <li>Images are removed without force. If Docker refuses because an image is still referenced, it is skipped.</li>
+                <li><b>Automatic cleanup</b> runs right after a <em>successful</em> update and only for that container's repository. A failed or rolled-back update removes nothing.</li>
+                <li><b>Clean up now</b> applies the same rules to all watched repositories at once.</li>
+                <li>Sizes are upper bounds: layers shared with other images are only freed when nothing uses them any more.</li>
+                <li>On WSL / Docker Desktop the virtual disk file does not shrink on its own; compact it to get the space back on the host.</li>
+                <li>Set <code>IMAGE_CLEANUP=off</code> to disable the feature completely.</li>
+              </ul>
+            </div>
+            <div class="tg-global-option">
+              <label class="tg-toggle"><input type="checkbox" id="cleanupAuto"><span class="tg-toggle-slider"></span></label>
+              <span style="font-size:13px;">Remove older images automatically after a successful update</span>
+            </div>
+            <div class="cleanup-status">
+              <span id="cleanupSummary" class="cleanup-summary">Scanning…</span>
+              <button type="button" class="btn-cleanup" id="cleanupRunBtn" onclick="runImageCleanup()" disabled>Clean up now</button>
+            </div>
+            <div class="cleanup-list" id="cleanupList"></div>
+          </div>
         </div>
         <div class="modal-footer">
           <button class="modal-btn modal-btn-cancel" onclick="openTemplateEditor()" style="margin-right:auto;">Edit Message Template</button>
           <button class="modal-btn modal-btn-cancel" onclick="closeSettingsModal()">Cancel</button>
-          <button class="modal-btn modal-btn-confirm" style="background:var(--accent);border-color:var(--accent);" onclick="saveTelegramSettings()">Save</button>
+          <button class="modal-btn modal-btn-confirm" style="background:var(--accent);border-color:var(--accent);" onclick="saveSettings()">Save</button>
         </div>
       </div>
     </div>
@@ -259,6 +291,7 @@
   <script src="updates.js"></script>
   <script src="telegram.js"></script>
   <script src="template.js"></script>
+  <script src="cleanup.js"></script>
 </body>
 
 </html>

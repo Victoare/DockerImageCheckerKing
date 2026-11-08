@@ -14,6 +14,7 @@ const {
 } = require('./telegram');
 const { activeUpdates, runUpdate, queuePosition } = require('./updater');
 const { renderMetrics, recordCheckDuration } = require('./metrics');
+const { cleanupEnabled, loadCleanupSettings, saveCleanupSettings, findCleanupCandidates, runCleanup } = require('./cleanup');
 
 const app = express();
 const PORT = process.env.PORT || 8080;
@@ -416,6 +417,40 @@ app.get('/api/last-result', (_req, res) => {
   // would write the notify flags back to disk on the next save.
   const results = (cache.results || []).map(row => ({ ...row, ...getNotifyInfo(row.container, row.state) }));
   res.json({ ...cache, results });
+});
+
+// ---------------------------------------------------------------------------
+// Image cleanup (see cleanup.js). With IMAGE_CLEANUP=off the GET only reports
+// the mode, so the UI can hide the section, and every write is refused.
+// ---------------------------------------------------------------------------
+app.get('/api/image-cleanup', async (_req, res) => {
+  const settings = loadCleanupSettings();
+  if (!cleanupEnabled()) return res.json(settings);
+  try {
+    res.json({ ...settings, ...(await findCleanupCandidates()) });
+  } catch (e) {
+    res.status(500).json({ ...settings, error: e.message });
+  }
+});
+
+app.post('/api/image-cleanup/settings', (req, res) => {
+  if (!cleanupEnabled()) return res.status(403).json({ error: 'Image cleanup is disabled (IMAGE_CLEANUP=off)' });
+  const autoCleanup = req.body && req.body.autoCleanup;
+  if (typeof autoCleanup !== 'boolean') return res.status(400).json({ error: 'autoCleanup boolean required' });
+  if (!saveCleanupSettings({ autoCleanup })) return res.status(500).json({ error: 'Could not save the setting' });
+  res.json({ ok: true, ...loadCleanupSettings() });
+});
+
+app.post('/api/image-cleanup', async (_req, res) => {
+  if (!cleanupEnabled()) return res.status(403).json({ error: 'Image cleanup is disabled (IMAGE_CLEANUP=off)' });
+  try {
+    const lines = [];
+    const result = await runCleanup({ trigger: 'manual', log: (msg, type) => lines.push({ msg, type }) });
+    console.log(`[cleanup] Manual cleanup: ${result.removed} removed, ${result.skipped} skipped.`);
+    res.json({ ok: true, ...result, log: lines });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // Prometheus scrape target. Reads the cache only — see metrics.js.

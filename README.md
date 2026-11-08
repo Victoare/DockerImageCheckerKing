@@ -16,6 +16,7 @@ Responsive design, light/dark themes
 - **No image pulls** — uses Docker Registry v2 API to fetch manifests and compare digests
 - **One-click updates** — "Clone & Swap" pattern: stop → rename → pull → create → start → remove old
 - **Resilient updates** — pull retries with backoff, automatic rollback, and a retry queue for updates started in bulk
+- **Image cleanup** — removes the old image versions updates leave behind, keeping one previous version per repository; manual or automatic after each update
 - **Anonymous auth** where possible (Docker Hub, ghcr.io, gcr.io, quay.io, ECR Public)
 - **Digest caching** — same image referenced by multiple containers is only checked once per run
 - **Real-time progress** via Server-Sent Events (SSE)
@@ -80,6 +81,35 @@ The update flow is built around that:
   cleared when a later update succeeds, or when a check notices that the container moved on anyway (new image
   digest or a new container id — e.g. you updated it outside this tool).
 
+## Image cleanup
+
+A pull moves the tag to the new image, and the previous one stays on disk as a dangling (`<none>`) image.
+Nothing removes these on its own, so after enough updates they add up to gigabytes. The **Image Cleanup**
+section of the settings (⚙️) removes them by these rules:
+
+- **Removed:** dangling images of the repositories your containers use, except the newest one
+- **Kept:** the newest old version of each repository, so a rollback does not need a pull
+- **Never touched:** tagged images, images any container uses (running or stopped), images of repositories
+  none of your containers uses, and other dangling images such as build leftovers
+- Images are removed **without force**. If the daemon refuses because an image is still referenced, it is skipped
+
+**Clean up now** applies the rules to every watched repository. With **automatic cleanup** turned on, the
+same runs right after each *successful* update, only for that container's repository, and the result goes into
+the update log. A failed or rolled-back update removes nothing.
+
+`IMAGE_CLEANUP` sets what is available:
+
+| Value | Behavior |
+|---|---|
+| `manual` (default) | Cleanup button available; automatic cleanup starts **off** and can be turned on in the settings |
+| `auto` | Same, but automatic cleanup starts **on** |
+| `off` | The feature is gone: no UI, the endpoints refuse, nothing is ever deleted |
+
+Once the automatic switch has been saved in the UI, the saved value wins over the `manual` / `auto` default.
+
+> On WSL 2 / Docker Desktop the virtual disk file does not shrink when space is freed inside it. Enable sparse
+> mode (`wsl --manage <distro> --set-sparse true`) or compact the VHDX to get the space back on the host.
+
 ## Telegram Notifications
 
 Get notified on Telegram when outdated containers are detected.
@@ -133,6 +163,7 @@ Click the bell icon (🔔) on any container row to:
 | `DOCKER_STREAM_STALL_MS` | `600000` | How long a pull stream may go completely silent before it is abandoned |
 | `PULL_ATTEMPTS` | `3` | Pull attempts per update attempt, with a 5s / 15s / 45s backoff |
 | `STOP_GRACE_SECONDS` | `30` | Seconds a container gets to exit on SIGTERM before it is killed (a ceiling, not a wait) |
+| `IMAGE_CLEANUP` | `manual` | `off` / `manual` / `auto` — see [Image cleanup](#image-cleanup) |
 
 ## Registry authentication
 

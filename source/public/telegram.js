@@ -4,6 +4,7 @@
 var telegramConfig = { chats: [] };
 
 function openSettingsModal() {
+  if (typeof loadCleanupSection === 'function') loadCleanupSection();
   fetch('/api/telegram/config')
     .then(function (r) { return r.json(); })
     .then(function (config) {
@@ -449,20 +450,21 @@ function cnotifyResetToDefault() {
     });
 }
 
-function saveTelegramSettings() {
+// One Save for the whole settings modal: the Telegram config and the image
+// cleanup setting are stored separately, and both must land before it closes.
+function saveSettings() {
   telegramConfig.chats = telegramConfig.chats.filter(function (c) { return c.chatId && c.chatId.trim(); });
-  fetch('/api/telegram/config', {
+  var telegramSave = fetch('/api/telegram/config', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(telegramConfig)
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (d) {
-      if (d.ok) {
-        closeSettingsModal();
-        if (typeof restoreLastResult === 'function') restoreLastResult();
-      }
-      else alert('Failed to save: ' + JSON.stringify(d));
+  }).then(function (r) { return r.json(); })
+    .then(function (d) { if (!d.ok) throw new Error('Telegram settings: ' + JSON.stringify(d)); });
+  var cleanupSave = typeof saveCleanupSettings === 'function' ? saveCleanupSettings() : Promise.resolve();
+  Promise.all([telegramSave, cleanupSave])
+    .then(function () {
+      closeSettingsModal();
+      if (typeof restoreLastResult === 'function') restoreLastResult();
     })
-    .catch(function (e) { alert('Error: ' + e.message); });
+    .catch(function (e) { alert('Failed to save: ' + e.message); });
 }
