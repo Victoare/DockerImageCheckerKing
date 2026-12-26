@@ -3,7 +3,7 @@ const path = require('path');
 
 const { resultStore, rateLimitStore, appendActivityLog, loadUpdateLogs, resolveStaleUpdateLogs } = require('./store');
 const { dockerApi } = require('./docker');
-const { parseImageReference, pickVersionLabel, fetchRemoteInfo, httpsGet } = require('./registry');
+const { parseImageReference, pickVersionLabel, fetchRemoteInfo, localDigestsOf, pickLocalDigest, isSamePlatformImage, httpsGet } = require('./registry');
 const {
   TELEGRAM_BOT_TOKEN, DEFAULT_TELEGRAM_TEMPLATE,
   loadTelegramConfig, saveTelegramConfig,
@@ -64,15 +64,12 @@ async function runCheck(includeStopped, { onTotal, onProgress, onResult } = {}) 
       fingerprints.push({ container: name, localDigest: null, containerId: ctr.Id });
       results.push(row); if (onResult) onResult(row); continue;
     }
-    let localDigest = null;
+    let localImage = null;
+    let localDigests = [];
     let localVersion = null;
     const extractFromInspect = (inspect) => {
-      if (inspect.RepoDigests && inspect.RepoDigests.length > 0) {
-        for (const d of inspect.RepoDigests) {
-          const m = d.match(/@(sha256:[a-f0-9]+)/);
-          if (m) { localDigest = m[1]; break; }
-        }
-      }
+      localImage = inspect;
+      localDigests = localDigestsOf(inspect);
       localVersion = pickVersionLabel((inspect.Config && inspect.Config.Labels) || null);
     };
     try {
@@ -96,13 +93,17 @@ async function runCheck(includeStopped, { onTotal, onProgress, onResult } = {}) 
     }
     const remoteDigest = info.digest;
     const remoteVersion = info.version;
+    const localDigest = pickLocalDigest(localDigests, remoteDigest);
     let result = 'Unknown';
     if (remoteDigest === null) result = 'Unknown';
     else if (localDigest === null) result = 'NoLocalDigest';
     else if (localDigest === remoteDigest) result = 'UpToDate';
+    // The index moved, but maybe only for architectures this host does not run.
+    else if (await isSamePlatformImage(parsed.registry, parsed.repo, localDigest, remoteDigest, localImage)) result = 'UpToDate';
     else result = 'Outdated';
     const row = { container: name, image, state: ctr.State, status: ctr.Status, registry: parsed.registry, tag: parsed.tag, result, localDigest: localDigest || '-', remoteDigest: remoteDigest || '-', localVersion: localVersion || '-', remoteVersion: remoteVersion || '-', cached: fromCache, ...getNotifyInfo(name, ctr.State) };
-    fingerprints.push({ container: name, localDigest, containerId: ctr.Id });
+    // Same pick as captureContainerFingerprint(), independent of the remote side.
+    fingerprints.push({ container: name, localDigest: localDigests[0] || null, containerId: ctr.Id });
     results.push(row); if (onResult) onResult(row);
   }
   resolveStaleUpdateLogs(fingerprints);

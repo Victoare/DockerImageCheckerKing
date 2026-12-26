@@ -4,7 +4,7 @@
 // ---------------------------------------------------------------------------
 const { resultStore, appendActivityLog, saveUpdateLog } = require('./store');
 const { dockerApi } = require('./docker');
-const { parseImageReference, pickVersionLabel } = require('./registry');
+const { parseImageReference, pickVersionLabel, localDigestsOf, pickLocalDigest } = require('./registry');
 const { clearTelegramSentForContainer, sendUpdateNotification } = require('./telegram');
 const { recordUpdate } = require('./metrics');
 const { loadCleanupSettings, runCleanup, repoKey, fmtBytes } = require('./cleanup');
@@ -554,10 +554,7 @@ async function captureContainerFingerprint(containerName) {
     if (ctr && ctr.Id) fp.containerId = ctr.Id;
     if (ctr && ctr.Image) {
       const img = await dockerApi('GET', `/images/${encodeURIComponent(ctr.Image)}/json`);
-      for (const d of (img.RepoDigests || [])) {
-        const m = d.match(/@(sha256:[a-f0-9]+)/);
-        if (m) { fp.localDigest = m[1]; break; }
-      }
+      fp.localDigest = localDigestsOf(img)[0] || null;
     }
   } catch (e) { console.warn('[update] Could not fingerprint', containerName, e.message); }
   return fp;
@@ -573,12 +570,7 @@ async function refreshCacheAfterUpdate(containerName, image) {
     let localDigest = null, localVersion = null;
     try {
       const inspect = await dockerApi('GET', `/images/${encodeURIComponent(image)}/json`);
-      if (inspect.RepoDigests && inspect.RepoDigests.length > 0) {
-        for (const d of inspect.RepoDigests) {
-          const m = d.match(/@(sha256:[a-f0-9]+)/);
-          if (m) { localDigest = m[1]; break; }
-        }
-      }
+      localDigest = pickLocalDigest(localDigestsOf(inspect), row.remoteDigest);
       localVersion = pickVersionLabel((inspect.Config && inspect.Config.Labels) || null);
     } catch (e) { console.warn('[cache] Could not inspect image after update:', e.message); }
     if (localDigest) {

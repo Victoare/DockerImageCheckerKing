@@ -18,6 +18,7 @@ Responsive design, light/dark themes
 - **Resilient updates** — pull retries with backoff, automatic rollback, and a retry queue for updates started in bulk
 - **Image cleanup** — removes the old image versions updates leave behind, keeping one previous version per repository; manual or automatic after each update
 - **Anonymous auth** where possible (Docker Hub, ghcr.io, gcr.io, quay.io, ECR Public)
+- **Platform-aware** — a multi-arch tag that only changed for other architectures is not reported as outdated
 - **Digest caching** — same image referenced by multiple containers is only checked once per run
 - **Real-time progress** via Server-Sent Events (SSE)
 - **Includes stopped containers** — always checks all containers, not just running ones
@@ -135,7 +136,7 @@ Each chat can be set to one of two modes:
 
 | Mode | Behavior |
 |------|----------|
-| **Once** (default) | Sends one notification per outdated container; re-notifies when the local digest changes (e.g. after you update the container) |
+| **Once** (default) | Sends one notification per outdated container; re-notifies only after the container has been up to date again (e.g. after you update it) |
 | **Every** | Sends a notification each time a new remote image version is detected for an outdated container |
 
 ### Update reports

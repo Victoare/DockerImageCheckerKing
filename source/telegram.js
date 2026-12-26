@@ -137,6 +137,11 @@ async function sendTelegramNotifications(results) {
   const config = loadTelegramConfig();
   if (!config.chats || config.chats.length === 0) return;
 
+  // An up-to-date row closes its outdated episode, however it got there (updated
+  // here or elsewhere, or only other architectures moved). Without this, 'once'
+  // would stay silent about the next real update.
+  for (const r of results) if (r.result === 'UpToDate') clearTelegramSentForContainer(r.container);
+
   const runningOnly = config.runningOnly !== false;
   const cnotify = loadContainerNotify();
 
@@ -182,9 +187,9 @@ async function sendTelegramNotifications(results) {
       const key = `${chatId}:${row.container}`;
 
       if (effectiveMode === 'once') {
-        // Send once per outdated state; cleared only when container is updated via this tool
+        // Send once per outdated state; cleared once the container is up to date again
         if (sent[key]) {
-          appendActivityLog({ type: 'notify-skip', ...logBase, mode: 'once', reason: 'already-sent', detail: 'Already notified; waiting for container update to reset' });
+          appendActivityLog({ type: 'notify-skip', ...logBase, mode: 'once', reason: 'already-sent', detail: 'Already notified; waiting for the container to be up to date again' });
           continue;
         }
       } else {

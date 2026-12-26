@@ -368,9 +368,74 @@ async function fetchRemoteInfo(registry, repo, tag, known = {}) {
   return { digest, version };
 }
 
+// ---------------------------------------------------------------------------
+// Local digests vs. the remote one.
+//
+// The digest of a multi-arch tag names the whole index, and registries publish
+// the architectures one by one: the index digest moves several times per release
+// while the image for this host stays the same. Pulling such an index changes
+// nothing locally except that the same image gains one more RepoDigest.
+// ---------------------------------------------------------------------------
+function localDigestsOf(inspect) {
+  return ((inspect && inspect.RepoDigests) || [])
+    .map(d => (d.match(/@(sha256:[a-f0-9]+)/) || [])[1])
+    .filter(Boolean);
+}
+
+// The daemon lists RepoDigests in no meaningful order, so the first one may be
+// an older index of the very same image. Prefer the one the registry serves now.
+function pickLocalDigest(digests, remoteDigest) {
+  return digests.includes(remoteDigest) ? remoteDigest : (digests[0] || null);
+}
+
+// What a digest resolves to on one platform never changes, so an answer is good
+// for the life of the process. Failures are not cached.
+const platformDigestCache = new Map();
+
+// Digest of the platform's own manifest behind `digest`; null when unclear.
+async function fetchPlatformDigest(registry, repo, digest, { os, architecture, variant }) {
+  const cacheKey = [registry, repo, digest, os, architecture, variant].join('|');
+  if (platformDigestCache.has(cacheKey)) return platformDigestCache.get(cacheKey);
+  const prep = await resolveManifestRequest(registry, repo, digest);
+  if (!prep) return null;
+  const res = await httpsGet(prep.manifestUrl, prep.headers);
+  updateRateLimit(registry, res.headers);
+  if (res.statusCode !== 200) throw new Error(`manifest HTTP ${res.statusCode}`);
+  const manifest = JSON.parse(res.body);
+
+  let found = null;
+  if (Array.isArray(manifest.manifests)) {
+    const sameArch = manifest.manifests.filter(m => m.platform && m.platform.os === os && m.platform.architecture === architecture);
+    const exact = sameArch.filter(m => (m.platform.variant || '') === variant);
+    const candidates = exact.length ? exact : sameArch;
+    // More than one candidate (e.g. Windows builds) cannot be told apart here.
+    if (candidates.length === 1) found = candidates[0].digest;
+  } else {
+    found = digest;   // single-platform tag: the manifest is the image
+  }
+  if (found) platformDigestCache.set(cacheKey, found);
+  return found;
+}
+
+// True only when both digests provably hold the same image for the platform of
+// the local image. Any doubt or error means false, i.e. the row stays Outdated.
+async function isSamePlatformImage(registry, repo, localDigest, remoteDigest, inspect) {
+  if (!inspect || !inspect.Os || !inspect.Architecture) return false;
+  const platform = { os: inspect.Os, architecture: inspect.Architecture, variant: inspect.Variant || '' };
+  try {
+    const remote = await fetchPlatformDigest(registry, repo, remoteDigest, platform);
+    if (!remote) return false;
+    return remote === await fetchPlatformDigest(registry, repo, localDigest, platform);
+  } catch (e) {
+    console.warn(`[digest] Platform comparison failed for ${registry}/${repo}:`, e.message);
+    return false;
+  }
+}
+
 module.exports = {
   httpsGet, httpsHead,
   parseImageReference, pickVersionLabel,
   fetchRemoteInfo,
+  localDigestsOf, pickLocalDigest, isSamePlatformImage,
   registryHandlers
 };
