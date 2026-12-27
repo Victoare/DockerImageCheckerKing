@@ -19,6 +19,7 @@ Responsive design, light/dark themes
 - **Image cleanup** — removes the old image versions updates leave behind, keeping one previous version per repository; manual or automatic after each update
 - **Anonymous auth** where possible (Docker Hub, ghcr.io, gcr.io, quay.io, ECR Public)
 - **Platform-aware** — a multi-arch tag that only changed for other architectures is not reported as outdated
+- **Version detection** — shows the version behind tags like `latest`, also for images without a version label (see [Version detection](#version-detection))
 - **Digest caching** — same image referenced by multiple containers is only checked once per run
 - **Real-time progress** via Server-Sent Events (SSE)
 - **Includes stopped containers** — always checks all containers, not just running ones
@@ -58,6 +59,17 @@ Open **http://localhost:8080** in your browser.
 ## BYOS - Bring your own security
 
 Managing users and access is out of scope by design. This is a homelab-grade tool with full access to your Docker socket and no authentication of its own. Run it behind your own security layer (reverse proxy, VPN, firewall) and never put it directly on the open internet.
+
+## Version detection
+
+The **Detected** and **Available** columns take the version from the first source that has one:
+
+1. **Environment** — the variable named after the image, e.g. `NGINX_VERSION` for `nginx`
+2. **Label** — `org.opencontainers.image.version` and similar
+3. **Registry tag** — a version tag pointing at the same digest, e.g. `latest` = `13.4.1` (Docker Hub, quay.io, gcr.io / Artifact Registry)
+4. **Build date** — shown as `built 2026-11-27` when nothing names a version, which includes locally built images
+
+A dotted underline marks a version that does not come from a label; the tooltip and the detail panel tell where it was found.
 
 ## Updating containers
 

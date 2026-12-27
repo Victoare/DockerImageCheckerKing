@@ -69,6 +69,26 @@ function esc(s) {
   return d.innerHTML;
 }
 
+// Versions that do not come from the image's version label are marked, with the
+// origin in a tooltip and, in the detail panel, spelled out next to the value.
+var VERSION_SOURCES = {
+  env:     { note: 'from env',  title: 'Taken from the image environment' },
+  tag:     { note: 'from tag',  title: 'No version label; taken from a registry tag with the same digest' },
+  created: { note: 'no version found', title: 'The image does not name its version; this is its build date' }
+};
+
+function versionHtml(version, source, withNote) {
+  var src = VERSION_SOURCES[source];
+  if (!version || version === '-' || !src) return esc(version || '-');
+  return '<span class="ver-derived" title="' + src.title + '">' + esc(version) + '</span>' +
+    (withNote ? ' <span class="ver-note">' + src.note + '</span>' : '');
+}
+
+function setVersionCell(id, version, source, withNote) {
+  var el = document.getElementById(id);
+  if (el) el.innerHTML = versionHtml(version, source, withNote);
+}
+
 // =========================================================================
 // Log panel
 // =========================================================================

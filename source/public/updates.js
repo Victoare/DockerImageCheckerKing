@@ -444,16 +444,18 @@ function refreshRowValues(container, idx) {
 
       row.localVersion = fresh.localVersion;
       row.remoteVersion = fresh.remoteVersion;
+      row.localVersionSource = fresh.localVersionSource;
+      row.remoteVersionSource = fresh.remoteVersionSource;
       row.localDigest = fresh.localDigest;
       row.remoteDigest = fresh.remoteDigest;
       row.state = fresh.state;
       row.status = fresh.status;
       row.result = fresh.result;
 
-      setCellText('cell-localver-' + idx, fresh.localVersion || '-');
-      setCellText('cell-remotever-' + idx, fresh.remoteVersion || '-');
-      setCellText('detail-localver-' + idx, fresh.localVersion || '-');
-      setCellText('detail-remotever-' + idx, fresh.remoteVersion || '-');
+      setVersionCell('cell-localver-' + idx, fresh.localVersion, fresh.localVersionSource);
+      setVersionCell('cell-remotever-' + idx, fresh.remoteVersion, fresh.remoteVersionSource);
+      setVersionCell('detail-localver-' + idx, fresh.localVersion, fresh.localVersionSource, true);
+      setVersionCell('detail-remotever-' + idx, fresh.remoteVersion, fresh.remoteVersionSource, true);
       setCellText('detail-localdigest-' + idx, fresh.localDigest);
       setCellText('detail-remotedigest-' + idx, fresh.remoteDigest);
 

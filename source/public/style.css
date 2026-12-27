@@ -868,6 +868,19 @@
     display: none;
   }
 
+  /* Version not taken from the image's version label */
+  .ver-derived {
+    text-decoration: underline dotted var(--text-dim);
+    text-underline-offset: 3px;
+    cursor: help;
+  }
+
+  .ver-note {
+    color: var(--text-dim);
+    font-size: 10px;
+    white-space: nowrap;
+  }
+
   /* ===== Responsive column hiding ===== */
   /* col-version (Detected/Available) hidden below 1200px — always visible in detail row */
   @media (max-width: 1279px) {

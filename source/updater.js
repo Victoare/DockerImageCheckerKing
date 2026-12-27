@@ -4,7 +4,8 @@
 // ---------------------------------------------------------------------------
 const { resultStore, appendActivityLog, saveUpdateLog } = require('./store');
 const { dockerApi } = require('./docker');
-const { parseImageReference, pickVersionLabel, localDigestsOf, pickLocalDigest } = require('./registry');
+const { parseImageReference, localDigestsOf, pickLocalDigest } = require('./registry');
+const { resolveVersion } = require('./versions');
 const { clearTelegramSentForContainer, sendUpdateNotification } = require('./telegram');
 const { recordUpdate } = require('./metrics');
 const { loadCleanupSettings, runCleanup, repoKey, fmtBytes } = require('./cleanup');
@@ -562,25 +563,32 @@ async function captureContainerFingerprint(containerName) {
 
 async function refreshCacheAfterUpdate(containerName, image) {
   try {
+    // Re-inspect the pulled image to get its digests and version. Done before
+    // the cache is loaded: the version may take a registry round-trip.
+    let localDigests = [], local = { version: null, source: null };
+    try {
+      const inspect = await dockerApi('GET', `/images/${encodeURIComponent(image)}/json`);
+      const parsed = parseImageReference(image);
+      localDigests = localDigestsOf(inspect);
+      if (parsed) local = await resolveVersion(parsed.registry, parsed.repo, localDigests, inspect);
+    } catch (e) { console.warn('[cache] Could not inspect image after update:', e.message); }
     const cache = resultStore.load();
     if (!cache || !cache.results) return;
     const row = cache.results.find(r => r.container === containerName);
     if (!row) return;
-    // Re-inspect the pulled image to get fresh local digest + OCI version label
-    let localDigest = null, localVersion = null;
-    try {
-      const inspect = await dockerApi('GET', `/images/${encodeURIComponent(image)}/json`);
-      localDigest = pickLocalDigest(localDigestsOf(inspect), row.remoteDigest);
-      localVersion = pickVersionLabel((inspect.Config && inspect.Config.Labels) || null);
-    } catch (e) { console.warn('[cache] Could not inspect image after update:', e.message); }
+    const localDigest = pickLocalDigest(localDigests, row.remoteDigest);
     if (localDigest) {
       row.localDigest = localDigest;
       row.remoteDigest = localDigest;
     }
     // The container now runs exactly this image, so the "Detected" column must
-    // show its label — otherwise the pre-update value lingers until the next check.
-    row.localVersion = localVersion || '-';
-    if (localDigest) row.remoteVersion = row.localVersion;
+    // show its version — otherwise the pre-update value lingers until the next check.
+    row.localVersion = local.version || '-';
+    row.localVersionSource = local.source;
+    if (localDigest) {
+      row.remoteVersion = row.localVersion;
+      row.remoteVersionSource = row.localVersionSource;
+    }
     row.result = 'UpToDate';
     // Refresh state/status too: the row otherwise keeps the old container's uptime.
     try {

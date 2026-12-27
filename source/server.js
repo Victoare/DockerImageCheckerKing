@@ -3,7 +3,8 @@ const path = require('path');
 
 const { resultStore, rateLimitStore, appendActivityLog, loadUpdateLogs, resolveStaleUpdateLogs } = require('./store');
 const { dockerApi } = require('./docker');
-const { parseImageReference, pickVersionLabel, fetchRemoteInfo, localDigestsOf, pickLocalDigest, isSamePlatformImage, httpsGet } = require('./registry');
+const { parseImageReference, fetchRemoteDigest, localDigestsOf, pickLocalDigest, isSamePlatformImage, httpsGet } = require('./registry');
+const { resolveVersion, pruneVersions } = require('./versions');
 const {
   TELEGRAM_BOT_TOKEN, DEFAULT_TELEGRAM_TEMPLATE,
   loadTelegramConfig, saveTelegramConfig,
@@ -25,30 +26,19 @@ app.use(express.json());
 // Shared check logic (used by both SSE endpoint and auto-check)
 // ---------------------------------------------------------------------------
 async function runCheck(includeStopped, { onTotal, onProgress, onResult } = {}) {
-  // Load previous results: the digests drive update-event logging, and the
-  // digest+version pairs let fetchRemoteInfo() skip the version walk for
-  // images that have not moved since the last run.
+  // Load previous results: the digests drive update-event logging.
   let prevDigests = {};
-  const knownByImage = {};
   try {
     const prev = resultStore.load();
     if (prev && prev.results) {
-      for (const r of prev.results) {
-        prevDigests[r.container] = r.remoteDigest;
-        const p = parseImageReference(r.image);
-        if (p && r.remoteDigest && r.remoteDigest !== '-') {
-          knownByImage[p.cacheKey] = {
-            digest: r.remoteDigest,
-            version: r.remoteVersion && r.remoteVersion !== '-' ? r.remoteVersion : null
-          };
-        }
-      }
+      for (const r of prev.results) prevDigests[r.container] = r.remoteDigest;
     }
   } catch { /* no previous cache */ }
 
   const containerList = await dockerApi('GET', `/containers/json?all=${includeStopped}`);
   if (onTotal) onTotal({ count: containerList.length });
-  const infoCache = {};
+  const remoteCache = {};
+  const digestsInUse = new Set();
   const results = [];
   // Image digest + container id per container, so a past update failure can be
   // retired once the container has moved on by other means.
@@ -66,11 +56,9 @@ async function runCheck(includeStopped, { onTotal, onProgress, onResult } = {}) 
     }
     let localImage = null;
     let localDigests = [];
-    let localVersion = null;
     const extractFromInspect = (inspect) => {
       localImage = inspect;
       localDigests = localDigestsOf(inspect);
-      localVersion = pickVersionLabel((inspect.Config && inspect.Config.Labels) || null);
     };
     try {
       extractFromInspect(await dockerApi('GET', `/images/${encodeURIComponent(image)}/json`));
@@ -79,34 +67,42 @@ async function runCheck(includeStopped, { onTotal, onProgress, onResult } = {}) 
         extractFromInspect(await dockerApi('GET', `/images/${ctr.ImageID}/json`));
       } catch (e2) { console.warn(`[check] Could not inspect image for ${name}:`, e2.message); }
     }
-    let info, fromCache = false;
-    if (infoCache.hasOwnProperty(parsed.cacheKey)) {
-      info = infoCache[parsed.cacheKey]; fromCache = true;
+    let remote, fromCache = false;
+    if (remoteCache.hasOwnProperty(parsed.cacheKey)) {
+      remote = remoteCache[parsed.cacheKey]; fromCache = true;
     } else {
-      const known = knownByImage[parsed.cacheKey] || {};
-      info = await fetchRemoteInfo(parsed.registry, parsed.repo, parsed.tag, known);
+      remote = { registry: parsed.registry, digest: await fetchRemoteDigest(parsed.registry, parsed.repo, parsed.tag) };
       // Some registries only mirror; fall back to Docker Hub for the same repo.
-      if (info.digest === null && parsed.registry !== 'docker.io') {
-        info = await fetchRemoteInfo('docker.io', parsed.repo, parsed.tag, known);
+      if (remote.digest === null && parsed.registry !== 'docker.io') {
+        const digest = await fetchRemoteDigest('docker.io', parsed.repo, parsed.tag);
+        if (digest) remote = { registry: 'docker.io', digest };
       }
-      infoCache[parsed.cacheKey] = info;
+      remoteCache[parsed.cacheKey] = remote;
     }
-    const remoteDigest = info.digest;
-    const remoteVersion = info.version;
+    const remoteDigest = remote.digest;
     const localDigest = pickLocalDigest(localDigests, remoteDigest);
     let result = 'Unknown';
     if (remoteDigest === null) result = 'Unknown';
     else if (localDigest === null) result = 'NoLocalDigest';
     else if (localDigest === remoteDigest) result = 'UpToDate';
     // The index moved, but maybe only for architectures this host does not run.
-    else if (await isSamePlatformImage(parsed.registry, parsed.repo, localDigest, remoteDigest, localImage)) result = 'UpToDate';
+    else if (await isSamePlatformImage(remote.registry, parsed.repo, localDigest, remoteDigest, localImage)) result = 'UpToDate';
     else result = 'Outdated';
-    const row = { container: name, image, state: ctr.State, status: ctr.Status, registry: parsed.registry, tag: parsed.tag, result, localDigest: localDigest || '-', remoteDigest: remoteDigest || '-', localVersion: localVersion || '-', remoteVersion: remoteVersion || '-', cached: fromCache, ...getNotifyInfo(name, ctr.State) };
+
+    const none = { version: null, source: null };
+    const local = localImage ? await resolveVersion(remote.registry, parsed.repo, localDigests, localImage) : none;
+    // Up to date means the very same image, so only other rows need a lookup.
+    const available = result === 'UpToDate' ? local
+      : remoteDigest ? await resolveVersion(remote.registry, parsed.repo, [remoteDigest]) : none;
+    for (const d of [...localDigests, remoteDigest]) if (d) digestsInUse.add(d);
+
+    const row = { container: name, image, state: ctr.State, status: ctr.Status, registry: parsed.registry, tag: parsed.tag, result, localDigest: localDigest || '-', remoteDigest: remoteDigest || '-', localVersion: local.version || '-', remoteVersion: available.version || '-', localVersionSource: local.source, remoteVersionSource: available.source, cached: fromCache, ...getNotifyInfo(name, ctr.State) };
     // Same pick as captureContainerFingerprint(), independent of the remote side.
     fingerprints.push({ container: name, localDigest: localDigests[0] || null, containerId: ctr.Id });
     results.push(row); if (onResult) onResult(row);
   }
   resolveStaleUpdateLogs(fingerprints);
+  if (includeStopped) pruneVersions(digestsInUse);
   const timestamp = new Date().toISOString();
   resultStore.save({ timestamp, results });
   const outdatedResults = results.filter(r => r.result === 'Outdated');

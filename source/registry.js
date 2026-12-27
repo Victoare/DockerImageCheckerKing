@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // Talking to container registries: HTTPS plumbing, per-registry auth, and
-// resolving the remote digest and version label of an image.
+// resolving the remote digest and image config.
 // ---------------------------------------------------------------------------
 const https = require('https');
 const crypto = require('crypto');
@@ -275,99 +275,69 @@ async function resolveManifestRequest(registry, repo, tag) {
   return { manifestUrl, headers };
 }
 
-// Walk manifest -> (platform manifest) -> config blob and read the version
-// label. `topManifest` is the already-parsed top-level manifest, when the
-// caller happens to have it; otherwise it is fetched here.
-function warnVersion(manifestUrl, reason) {
-  console.warn(`[version] Giving up on ${manifestUrl}: ${reason}`);
+function warnConfig(url, reason) {
+  console.warn(`[version] Giving up on ${url}: ${reason}`);
 }
 
-async function fetchVersionLabel(manifestUrl, headers, topManifest) {
-  const baseUrl = manifestUrl.replace(/\/manifests\/[^/]+$/, '');
+// Walk manifest -> (platform manifest) -> config blob. The config carries the
+// labels, environment and build date of the image; null when it is out of reach.
+async function fetchRemoteConfig(registry, repo, digest) {
   try {
-    let manifest = topManifest;
-    if (!manifest) {
-      const mres = await httpsGet(manifestUrl, headers);
-      if (mres.statusCode !== 200) { warnVersion(manifestUrl, `manifest HTTP ${mres.statusCode}`); return null; }
-      try { manifest = JSON.parse(mres.body); } catch { warnVersion(manifestUrl, 'manifest is not JSON'); return null; }
-    }
+    const prep = await resolveManifestRequest(registry, repo, digest);
+    if (!prep) return null;
+    const { manifestUrl, headers } = prep;
+    const baseUrl = manifestUrl.replace(/\/manifests\/[^/]+$/, '');
+    const getJson = async (url, what) => {
+      const res = await httpsGet(url, headers);
+      if (res.statusCode !== 200) { warnConfig(manifestUrl, `${what} HTTP ${res.statusCode}`); return null; }
+      try { return JSON.parse(res.body); } catch { warnConfig(manifestUrl, `${what} is not JSON`); return null; }
+    };
 
+    let manifest = await getJson(manifestUrl, 'manifest');
     // Manifest list / OCI index: pick a platform-specific entry (linux/amd64 preferred)
-    if (Array.isArray(manifest.manifests) && manifest.manifests.length > 0) {
+    if (manifest && Array.isArray(manifest.manifests) && manifest.manifests.length > 0) {
       const pick = manifest.manifests.find(m => m.platform && m.platform.os === 'linux' && m.platform.architecture === 'amd64')
         || manifest.manifests.find(m => m.platform && m.platform.os === 'linux')
         || manifest.manifests[0];
       if (!pick || !pick.digest) return null;
-      const pres = await httpsGet(`${baseUrl}/manifests/${pick.digest}`, headers);
-      if (pres.statusCode !== 200) { warnVersion(manifestUrl, `platform manifest HTTP ${pres.statusCode}`); return null; }
-      try { manifest = JSON.parse(pres.body); } catch { warnVersion(manifestUrl, 'platform manifest is not JSON'); return null; }
+      manifest = await getJson(`${baseUrl}/manifests/${pick.digest}`, 'platform manifest');
     }
 
-    const configDigest = manifest.config && manifest.config.digest;
+    const configDigest = manifest && manifest.config && manifest.config.digest;
     if (!configDigest) return null;
-
-    const bres = await httpsGet(`${baseUrl}/blobs/${configDigest}`, headers);
-    if (bres.statusCode !== 200) { warnVersion(manifestUrl, `config blob HTTP ${bres.statusCode}`); return null; }
-    let config;
-    try { config = JSON.parse(bres.body); } catch { warnVersion(manifestUrl, 'config blob is not JSON'); return null; }
-
-    const labels = (config.config && config.config.Labels) || (config.Config && config.Config.Labels) || null;
-    return labels ? pickVersionLabel(labels) : null;
+    return await getJson(`${baseUrl}/blobs/${configDigest}`, 'config blob');
   } catch (e) {
-    console.warn(`[version] Failed for ${manifestUrl}:`, e.message);
+    console.warn(`[version] Failed for ${registry}/${repo}@${digest}:`, e.message);
     return null;
   }
 }
 
-// ---------------------------------------------------------------------------
-// Remote digest + version label in one pass.
-//
-// `known` may carry the digest/version this image resolved to on an earlier
-// run. The version label is a property of the digest, so when the digest has
-// not moved we reuse the known version and skip the manifest walk entirely —
-// in the steady state a check then costs one HEAD per image instead of a
-// manifest GET plus a platform manifest GET plus a config blob GET.
-// ---------------------------------------------------------------------------
-async function fetchRemoteInfo(registry, repo, tag, known = {}) {
+// Digest the tag points at right now; null when the registry does not tell.
+async function fetchRemoteDigest(registry, repo, tag) {
   const prep = await resolveManifestRequest(registry, repo, tag);
-  if (!prep) return { digest: null, version: null };
+  if (!prep) return null;
   const { manifestUrl, headers } = prep;
-
-  let digest = null;
-  let topManifest = null;
 
   // HEAD is enough for the digest and does not transfer the manifest body.
   try {
     const res = await httpsHead(manifestUrl, headers);
     updateRateLimit(registry, res.headers);
     if (res.statusCode === 200 && res.headers['docker-content-digest']) {
-      digest = res.headers['docker-content-digest'].trim();
+      return res.headers['docker-content-digest'].trim();
     }
   } catch (e) { console.warn(`[digest] HEAD failed for ${registry}/${repo}:${tag}:`, e.message); }
 
   // Fallback: GET the manifest and use its header, or hash the body ourselves.
-  // The parsed body is kept so the version walk below need not refetch it.
-  if (!digest) {
-    try {
-      const res = await httpsGet(manifestUrl, headers);
-      updateRateLimit(registry, res.headers);
-      if (res.statusCode === 200) {
-        digest = res.headers['docker-content-digest']
-          ? res.headers['docker-content-digest'].trim()
-          : `sha256:${crypto.createHash('sha256').update(res.body).digest('hex')}`;
-        try { topManifest = JSON.parse(res.body); } catch { /* not usable for the version walk */ }
-      }
-    } catch (e) { console.warn(`[digest] GET failed for ${registry}/${repo}:${tag}:`, e.message); }
-  }
-
-  if (!digest) return { digest: null, version: null };
-
-  if (known.digest === digest && known.version) {
-    return { digest, version: known.version, versionReused: true };
-  }
-
-  const version = await fetchVersionLabel(manifestUrl, headers, topManifest);
-  return { digest, version };
+  try {
+    const res = await httpsGet(manifestUrl, headers);
+    updateRateLimit(registry, res.headers);
+    if (res.statusCode === 200) {
+      return res.headers['docker-content-digest']
+        ? res.headers['docker-content-digest'].trim()
+        : `sha256:${crypto.createHash('sha256').update(res.body).digest('hex')}`;
+    }
+  } catch (e) { console.warn(`[digest] GET failed for ${registry}/${repo}:${tag}:`, e.message); }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -437,7 +407,7 @@ async function isSamePlatformImage(registry, repo, localDigest, remoteDigest, in
 module.exports = {
   httpsGet, httpsHead,
   parseImageReference, pickVersionLabel,
-  fetchRemoteInfo,
+  resolveManifestRequest, fetchRemoteDigest, fetchRemoteConfig,
   localDigestsOf, pickLocalDigest, isSamePlatformImage,
   registryHandlers
 };
