@@ -109,8 +109,10 @@ function parseImageReference(image) {
   const parts = repo.split('/', 2);
   if (parts.length === 2 && (parts[0].includes('.') || parts[0].includes(':'))) {
     registry = parts[0]; repo = repo.substring(registry.length + 1);
-  } else if (!repo.includes('/')) { repo = `library/${repo}`; }
+  }
   if (DOCKER_HUB_ALIASES.includes(registry)) registry = 'docker.io';
+  // Official images live under library/, also when written as docker.io/mongo.
+  if (registry === 'docker.io' && !repo.includes('/')) repo = `library/${repo}`;
   return { registry, repo, tag, cacheKey: `${registry}/${repo}:${tag}` };
 }
 
